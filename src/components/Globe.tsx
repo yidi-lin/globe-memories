@@ -1,8 +1,10 @@
-import { useEffect, useRef, useCallback } from 'react'
+import { useEffect, useRef, useCallback, useState } from 'react'
 import GlobeGL from 'globe.gl'
 import type { MemoryPin } from '../types'
 import { useTagStore } from '../store/tagStore'
 import { formatTimeSpan } from '../utils/dates'
+
+export type GlobeMode = 'satellite' | 'minimal'
 
 interface Props {
   pins: MemoryPin[]
@@ -10,13 +12,38 @@ interface Props {
   onPinClick: (id: string) => void
   onGlobeClick: (lat: number, lng: number) => void
   flyTo: { lat: number; lng: number; alt?: number } | null
+  mode: GlobeMode
 }
 
-export default function Globe({ pins, selectedId, onPinClick, onGlobeClick, flyTo }: Props) {
+interface GeoFeatureCollection {
+  features: object[]
+}
+
+function makeSolidTexture(hex: string): string {
+  const canvas = document.createElement('canvas')
+  canvas.width = 2
+  canvas.height = 2
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = hex
+  ctx.fillRect(0, 0, 2, 2)
+  return canvas.toDataURL()
+}
+
+export default function Globe({ pins, selectedId, onPinClick, onGlobeClick, flyTo, mode }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const globeRef = useRef<InstanceType<typeof GlobeGL> | null>(null)
   const { tags } = useTagStore()
+  const [countries, setCountries] = useState<GeoFeatureCollection | null>(null)
 
+  // Fetch country polygons once for minimal mode
+  useEffect(() => {
+    fetch('https://raw.githubusercontent.com/vasturiano/globe.gl/master/example/world-countries/ne_110m_admin_0_countries.geojson')
+      .then((r) => r.json())
+      .then((data: GeoFeatureCollection) => setCountries(data))
+      .catch(() => {})
+  }, [])
+
+  // Create globe once
   useEffect(() => {
     if (!containerRef.current) return
 
@@ -25,9 +52,6 @@ export default function Globe({ pins, selectedId, onPinClick, onGlobeClick, flyT
       .width(window.innerWidth)
       .height(window.innerHeight)
       .backgroundColor('#000010')
-      .globeImageUrl('//unpkg.com/three-globe/example/img/earth-blue-marble.jpg')
-      .atmosphereColor('#4a9eff')
-      .atmosphereAltitude(0.15)
       .onGlobeClick(({ lat, lng }: { lat: number; lng: number }) => onGlobeClick(lat, lng))
 
     globe.controls().autoRotate = true
@@ -36,9 +60,7 @@ export default function Globe({ pins, selectedId, onPinClick, onGlobeClick, flyT
 
     globeRef.current = globe
 
-    const handleResize = () => {
-      globe.width(window.innerWidth).height(window.innerHeight)
-    }
+    const handleResize = () => globe.width(window.innerWidth).height(window.innerHeight)
     window.addEventListener('resize', handleResize)
     return () => {
       window.removeEventListener('resize', handleResize)
@@ -46,11 +68,9 @@ export default function Globe({ pins, selectedId, onPinClick, onGlobeClick, flyT
     }
   }, [])
 
-  const onPinClickRef = useRef(onPinClick)
-  onPinClickRef.current = onPinClick
+  // Keep globe click handler current
   const onGlobeClickRef = useRef(onGlobeClick)
   onGlobeClickRef.current = onGlobeClick
-
   useEffect(() => {
     const globe = globeRef.current
     if (!globe) return
@@ -58,6 +78,36 @@ export default function Globe({ pins, selectedId, onPinClick, onGlobeClick, flyT
       onGlobeClickRef.current(lat, lng)
     )
   }, [])
+
+  // Switch visual style when mode or countries data changes
+  useEffect(() => {
+    const globe = globeRef.current
+    if (!globe) return
+
+    if (mode === 'satellite') {
+      globe
+        .globeImageUrl('//unpkg.com/three-globe/example/img/earth-blue-marble.jpg')
+        .atmosphereColor('#4a9eff')
+        .atmosphereAltitude(0.15)
+        .showGraticules(false)
+        .polygonsData([])
+    } else {
+      globe
+        .globeImageUrl(makeSolidTexture('#020d2e'))
+        .atmosphereColor('#2255ff')
+        .atmosphereAltitude(0.07)
+        .showGraticules(true)
+        .polygonsData(countries?.features ?? [])
+        .polygonCapColor('rgba(6, 18, 60, 0.1)')
+        .polygonSideColor('transparent')
+        .polygonStrokeColor('rgba(60, 150, 255, 0.3)')
+        .polygonAltitude(0.001)
+    }
+  }, [mode, countries])
+
+  // Update pins whenever pins, selectedId, or tags change
+  const onPinClickRef = useRef(onPinClick)
+  onPinClickRef.current = onPinClick
 
   useEffect(() => {
     const globe = globeRef.current
@@ -96,6 +146,7 @@ export default function Globe({ pins, selectedId, onPinClick, onGlobeClick, flyT
       .onPointClick((d: object) => onPinClickRef.current((d as { id: string }).id))
   }, [pins, selectedId, tags])
 
+  // Fly to location
   const flyToRef = useRef(flyTo)
   useEffect(() => {
     const globe = globeRef.current
