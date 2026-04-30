@@ -14,13 +14,13 @@ interface Props {
 
 export default function Globe({ pins, selectedId, onPinClick, onGlobeClick, flyTo }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
-  const globeRef = useRef<ReturnType<typeof GlobeGL> | null>(null)
+  const globeRef = useRef<InstanceType<typeof GlobeGL> | null>(null)
   const { tags } = useTagStore()
 
   useEffect(() => {
     if (!containerRef.current) return
 
-    const globe = GlobeGL()(containerRef.current)
+    const globe = new GlobeGL(containerRef.current)
     globe
       .width(window.innerWidth)
       .height(window.innerHeight)
