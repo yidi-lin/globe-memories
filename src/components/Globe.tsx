@@ -19,14 +19,35 @@ interface GeoFeatureCollection {
   features: object[]
 }
 
-function makeSolidTexture(hex: string): string {
+// Lazily cached dot texture — generated once, reused on mode switches
+let _dotTextureUrl: string | null = null
+function getDotTexture(): string {
+  if (_dotTextureUrl) return _dotTextureUrl
+  const W = 2048, H = 1024
   const canvas = document.createElement('canvas')
-  canvas.width = 2
-  canvas.height = 2
+  canvas.width = W
+  canvas.height = H
   const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = hex
-  ctx.fillRect(0, 0, 2, 2)
-  return canvas.toDataURL()
+
+  // Soft blue-white base
+  ctx.fillStyle = '#eef3f9'
+  ctx.fillRect(0, 0, W, H)
+
+  // Evenly-spaced dots on lat/lng grid
+  for (let lat = -85; lat <= 85; lat += 4.5) {
+    for (let lng = -180; lng < 180; lng += 4.5) {
+      const x = ((lng + 180) / 360) * W
+      const y = ((90 - lat) / 180) * H
+      // Scale radius by cos(lat) so polar dots stay proportional on sphere
+      const r = Math.max(1.5, 4 * Math.cos((lat * Math.PI) / 180))
+      ctx.fillStyle = '#8dafc8'
+      ctx.beginPath()
+      ctx.arc(x, y, r, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+  _dotTextureUrl = canvas.toDataURL()
+  return _dotTextureUrl
 }
 
 export default function Globe({ pins, selectedId, onPinClick, onGlobeClick, flyTo, mode }: Props) {
@@ -35,7 +56,7 @@ export default function Globe({ pins, selectedId, onPinClick, onGlobeClick, flyT
   const { tags } = useTagStore()
   const [countries, setCountries] = useState<GeoFeatureCollection | null>(null)
 
-  // Fetch country polygons once for minimal mode
+  // Fetch country polygons (used by satellite mode polygon overlay if needed)
   useEffect(() => {
     fetch('https://raw.githubusercontent.com/vasturiano/globe.gl/master/example/world-countries/ne_110m_admin_0_countries.geojson')
       .then((r) => r.json())
@@ -43,7 +64,7 @@ export default function Globe({ pins, selectedId, onPinClick, onGlobeClick, flyT
       .catch(() => {})
   }, [])
 
-  // Create globe once
+  // Create globe once on mount
   useEffect(() => {
     if (!containerRef.current) return
 
@@ -68,7 +89,7 @@ export default function Globe({ pins, selectedId, onPinClick, onGlobeClick, flyT
     }
   }, [])
 
-  // Keep globe click handler current
+  // Keep globe click handler current without recreating globe
   const onGlobeClickRef = useRef(onGlobeClick)
   onGlobeClickRef.current = onGlobeClick
   useEffect(() => {
@@ -79,33 +100,34 @@ export default function Globe({ pins, selectedId, onPinClick, onGlobeClick, flyT
     )
   }, [])
 
-  // Switch visual style when mode or countries data changes
+  // Switch visual style when mode or countries changes
   useEffect(() => {
     const globe = globeRef.current
     if (!globe) return
 
     if (mode === 'satellite') {
       globe
+        .backgroundColor('#000010')
         .globeImageUrl('//unpkg.com/three-globe/example/img/earth-blue-marble.jpg')
         .atmosphereColor('#4a9eff')
         .atmosphereAltitude(0.15)
         .showGraticules(false)
-        .polygonsData([])
+        .polygonsData(countries?.features ?? [])
+        .polygonCapColor('transparent')
+        .polygonSideColor('transparent')
+        .polygonStrokeColor('transparent')
     } else {
       globe
-        .globeImageUrl(makeSolidTexture('#020d2e'))
-        .atmosphereColor('#2255ff')
-        .atmosphereAltitude(0.07)
-        .showGraticules(true)
-        .polygonsData(countries?.features ?? [])
-        .polygonCapColor('rgba(6, 18, 60, 0.1)')
-        .polygonSideColor('transparent')
-        .polygonStrokeColor('rgba(60, 150, 255, 0.3)')
-        .polygonAltitude(0.001)
+        .backgroundColor('#f0f5fb')
+        .globeImageUrl(getDotTexture())
+        .atmosphereColor('rgba(180,210,240,0.6)')
+        .atmosphereAltitude(0.06)
+        .showGraticules(false)
+        .polygonsData([])
     }
   }, [mode, countries])
 
-  // Update pins whenever pins, selectedId, or tags change
+  // Update pins whenever pins, selection, tags, or mode change
   const onPinClickRef = useRef(onPinClick)
   onPinClickRef.current = onPinClick
 
@@ -113,17 +135,23 @@ export default function Globe({ pins, selectedId, onPinClick, onGlobeClick, flyT
     const globe = globeRef.current
     if (!globe) return
 
+    const isMinimal = mode === 'minimal'
+
     const points = pins.map((pin) => {
       const tag = tags.find((t) => t.id === pin.tagId)
       const tagColor = tag?.color ?? '#4dabf7'
       const timeStr = pin.timeSpan ? formatTimeSpan(pin.timeSpan.start, pin.timeSpan.end) : ''
+      const isSelected = pin.id === selectedId
       return {
         id: pin.id,
         lat: pin.lat,
         lng: pin.lng,
-        color: pin.id === selectedId ? '#ffffff' : tagColor,
+        // In minimal mode use a rich blue for untagged, keep tag colors otherwise
+        color: isSelected
+          ? (isMinimal ? '#1a6fff' : '#ffffff')
+          : (isMinimal ? tagColor : tagColor),
         tagColor,
-        size: pin.id === selectedId ? 0.8 : 0.5,
+        size: isSelected ? (isMinimal ? 1.4 : 0.8) : (isMinimal ? 0.9 : 0.5),
         label: pin.name.split(',')[0],
         tagName: tag?.name ?? '',
         timeStr,
@@ -134,17 +162,24 @@ export default function Globe({ pins, selectedId, onPinClick, onGlobeClick, flyT
       .pointsData(points)
       .pointColor((d: object) => (d as { color: string }).color)
       .pointRadius((d: object) => (d as { size: number }).size)
-      .pointAltitude(0.01)
+      .pointAltitude(isMinimal ? 0.015 : 0.01)
+      .pointResolution(isMinimal ? 24 : 12)
       .pointLabel((d: object) => {
         const p = d as { label: string; tagName: string; tagColor: string; timeStr: string }
-        const tagRow = `<div style="display:flex;align-items:center;gap:5px;margin-top:4px"><span style="width:7px;height:7px;border-radius:50%;background:${p.tagColor};flex-shrink:0;display:inline-block"></span><span style="font-size:11px;color:rgba(255,255,255,0.55)">${p.tagName}</span></div>`
+        const bg = isMinimal
+          ? 'rgba(240,245,251,0.92)'
+          : 'rgba(8,8,20,0.82)'
+        const textColor = isMinimal ? '#1a2a3a' : '#ffffff'
+        const subtleColor = isMinimal ? 'rgba(40,70,100,0.55)' : 'rgba(255,255,255,0.5)'
+        const border = isMinimal ? 'rgba(140,180,220,0.35)' : 'rgba(255,255,255,0.1)'
+        const tagRow = `<div style="display:flex;align-items:center;gap:5px;margin-top:4px"><span style="width:7px;height:7px;border-radius:50%;background:${p.tagColor};flex-shrink:0;display:inline-block"></span><span style="font-size:11px;color:${subtleColor}">${p.tagName}</span></div>`
         const timeRow = p.timeStr
-          ? `<div style="font-size:11px;color:rgba(255,255,255,0.38);margin-top:2px;padding-left:12px">${p.timeStr}</div>`
+          ? `<div style="font-size:11px;color:${subtleColor};opacity:0.75;margin-top:2px;padding-left:12px">${p.timeStr}</div>`
           : ''
-        return `<div style="background:rgba(8,8,20,0.82);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:8px 12px;color:#fff;font-family:system-ui,sans-serif;pointer-events:none;max-width:220px"><div style="font-size:13px;font-weight:600;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${p.label}</div>${tagRow}${timeRow}</div>`
+        return `<div style="background:${bg};backdrop-filter:blur(12px);border:1px solid ${border};border-radius:10px;padding:8px 12px;color:${textColor};font-family:system-ui,sans-serif;pointer-events:none;max-width:220px"><div style="font-size:13px;font-weight:600;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${p.label}</div>${tagRow}${timeRow}</div>`
       })
       .onPointClick((d: object) => onPinClickRef.current((d as { id: string }).id))
-  }, [pins, selectedId, tags])
+  }, [pins, selectedId, tags, mode])
 
   // Fly to location
   const flyToRef = useRef(flyTo)

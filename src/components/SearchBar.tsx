@@ -3,9 +3,10 @@ import { searchLocation, type GeoResult } from '../utils/geocoding'
 
 interface Props {
   onSelect: (result: GeoResult) => void
+  minimal?: boolean
 }
 
-export default function SearchBar({ onSelect }: Props) {
+export default function SearchBar({ onSelect, minimal = false }: Props) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<GeoResult[]>([])
   const [loading, setLoading] = useState(false)
@@ -47,17 +48,31 @@ export default function SearchBar({ onSelect }: Props) {
         onChange={(e) => setQuery(e.target.value)}
         onFocus={() => results.length && setOpen(true)}
         placeholder="Search locations…"
-        className="w-full bg-white/10 backdrop-blur-md text-white placeholder-white/40 border border-white/20 rounded-xl px-4 py-2 text-sm outline-none focus:border-blue-400 transition-colors"
+        className={`w-full backdrop-blur-2xl border rounded-xl px-4 py-2 text-sm outline-none transition-all ${
+          minimal
+            ? 'bg-white/70 text-slate-700 placeholder-slate-400 border-black/8 focus:border-blue-400/50'
+            : 'bg-white/10 text-white placeholder-white/40 border-white/20 focus:border-blue-400'
+        }`}
       />
       {loading && (
-        <div className="absolute right-3 top-2.5 w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+        <div className={`absolute right-3 top-2.5 w-4 h-4 border-2 rounded-full animate-spin ${
+          minimal ? 'border-slate-300 border-t-slate-500' : 'border-white/30 border-t-white'
+        }`} />
       )}
       {open && results.length > 0 && (
-        <ul className="absolute top-full mt-1 w-full bg-gray-900/95 backdrop-blur-md border border-white/10 rounded-xl overflow-hidden z-50 shadow-xl">
+        <ul className={`absolute top-full mt-1 w-full backdrop-blur-2xl border rounded-xl overflow-hidden z-50 shadow-xl ${
+          minimal
+            ? 'bg-white/90 border-black/8'
+            : 'bg-gray-900/95 border-white/10'
+        }`}>
           {results.map((r, i) => (
             <li
               key={i}
-              className="px-4 py-2.5 text-sm text-white/80 hover:bg-white/10 cursor-pointer transition-colors truncate"
+              className={`px-4 py-2.5 text-sm cursor-pointer transition-colors truncate ${
+                minimal
+                  ? 'text-slate-600 hover:bg-black/5'
+                  : 'text-white/80 hover:bg-white/10'
+              }`}
               onClick={() => pick(r)}
               title={r.name}
             >
